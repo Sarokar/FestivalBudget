@@ -15,15 +15,16 @@ export default function NewTrip() {
   const [showStartPicker, setShowStartPicker] = useState(false);
   const [showEndPicker, setShowEndPicker] = useState(false);
 
-  const handleCreate = () => {
-    if (!name.trim()) return;
-    const id = addTrip({
-      name,
-      startDate: startDate ? startDate.toISOString() : undefined,
-      endDate: endDate ? endDate.toISOString() : undefined,
-    });
-    router.replace({ pathname: '/trip/[id]', params: { id } });
-  };
+  const handleCreate = async () => {
+  if (!name.trim()) return;
+  const id = await addTrip({
+    name,
+    startDate: startDate ? startDate.toISOString() : undefined,
+    endDate: endDate ? endDate.toISOString() : undefined,
+  });
+  if (!id) return;
+  router.replace({ pathname: '/trip/[id]', params: { id } });
+};
 
   // Helper to format dates nicely (e.g. "May 15, 2026")
   const formatDate = (date: Date | null) => {

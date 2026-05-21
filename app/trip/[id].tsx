@@ -1,60 +1,50 @@
 import { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, Modal, Alert, StyleSheet } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, TextInput, Modal, Alert, Platform, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from '@react-native-community/datetimepicker';
 import { useTrips } from '../../context/TripContext';
 
-// ─────────────────────────────────────────────────────────────────
-// Predefined expense categories.
-// 'as const' tells TypeScript these are literal values, not just strings.
-// This lets the icon names get type-checked against Ionicons' valid names.
-// ─────────────────────────────────────────────────────────────────
-const categories = [
-  { id: 'ticket', name: 'Ticket', icon: 'ticket' as const },
-  { id: 'transport', name: 'Transportation', icon: 'car' as const },
-  { id: 'other', name: 'Other', icon: 'ellipsis-horizontal' as const },
-];
+const iconOptions = ['pricetag', 'beer', 'fast-food', 'bed', 'shirt', 'gift', 'pulse', 'cash', 'cart', 'sparkles'];
 
 export default function TripDetail() {
-  // ───────────────────────────────────────────────────────────────
-  // Get the trip id from the URL.
-  // When navigating with router.push('/trip/123'), the "123" is
-  // captured here as `id`. The file is named [id].tsx because of this.
-  // ───────────────────────────────────────────────────────────────
   const { id } = useLocalSearchParams();
+  const {
+    getTrip,
+    addExpense,
+    deleteExpense,
+    updateBudget,
+    updateTrip,
+    addCategory,
+    deleteCategory,
+  } = useTrips();
 
-  // ───────────────────────────────────────────────────────────────
-  // Pull the functions we need from the global trip context.
-  // These come from TripContext.tsx and operate on shared state.
-  // ───────────────────────────────────────────────────────────────
-  const { getTrip, addExpense, deleteExpense, updateBudget } = useTrips();
-
-  // Look up THIS trip from the global trips array using its id.
   const trip = getTrip(id as string);
 
-  // ───────────────────────────────────────────────────────────────
-  // STATE for the "Add Expense" modal
-  // Each piece of state controls one part of the form.
-  // ───────────────────────────────────────────────────────────────
-  const [modalOpen, setModalOpen] = useState(false);              // is the modal open?
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null); // which chip is picked
-  const [amount, setAmount] = useState('');                       // amount input value
-  const [note, setNote] = useState('');                           // optional note input
+  // Add expense modal state
+  const [modalOpen, setModalOpen] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [amount, setAmount] = useState('');
+  const [note, setNote] = useState('');
 
-  // ───────────────────────────────────────────────────────────────
-  // STATE for the "Edit Budget" modal
-  // Separate from the expense modal so they don't conflict.
-  // ───────────────────────────────────────────────────────────────
+  // Edit budget modal state
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [budgetInput, setBudgetInput] = useState('');
 
-  // ───────────────────────────────────────────────────────────────
-  // Edge case: if the trip doesn't exist (e.g. it was deleted),
-  // bail out early with a fallback UI instead of crashing.
-  // This is called a "guard clause."
-  // ───────────────────────────────────────────────────────────────
+  // Edit dates modal state
+  const [datesModalOpen, setDatesModalOpen] = useState(false);
+  const [editStartDate, setEditStartDate] = useState<Date | null>(null);
+  const [editEndDate, setEditEndDate] = useState<Date | null>(null);
+  const [showStartPicker, setShowStartPicker] = useState(false);
+  const [showEndPicker, setShowEndPicker] = useState(false);
+
+  // Add category modal state
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryIcon, setNewCategoryIcon] = useState('pricetag');
+
   if (!trip) {
     return (
       <SafeAreaView style={styles.screen}>
@@ -63,185 +53,193 @@ export default function TripDetail() {
     );
   }
 
-  // ───────────────────────────────────────────────────────────────
-  // DERIVED VALUES — computed every render from the trip data.
-  // Since totalBudget can be undefined, fall back to 0 with `??`.
-  // ───────────────────────────────────────────────────────────────
+  const categories = trip.categories ?? [];
+
   const budget = trip.totalBudget ?? 0;
-
-  // Sum every expense's amount with reduce.
-  // reduce(callback, initialValue) — accumulates a single value.
   const spent = trip.expenses.reduce((sum, e) => sum + e.amount, 0);
-
-  // How much of the budget is left.
   const remaining = budget - spent;
-
-  // Progress percentage (capped at 100 so the bar never overflows).
   const percent = budget > 0 ? Math.min((spent / budget) * 100, 100) : 0;
 
   const formatDateRange = (start?: string, end?: string) => {
-  if (!start || !end) return null;
-  const s = new Date(start);
-  const e = new Date(end);
-  return `${s.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${e.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
-};
+    if (!start || !end) return null;
+    const s = new Date(start);
+    const e = new Date(end);
+    return `${s.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} - ${e.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
+  };
 
-const dateRange = formatDateRange(trip.startDate, trip.endDate);
+  const dateRange = formatDateRange(trip.startDate, trip.endDate);
 
-  // ───────────────────────────────────────────────────────────────
-  // Group expenses by category so each category card shows its total.
-  // For each category in our list, calculate the sum of expenses
-  // tagged with that category id.
-  // ───────────────────────────────────────────────────────────────
   const totalsByCategory = categories.map(cat => ({
-    ...cat, // copy the category fields (id, name, icon)
+    ...cat,
     total: trip.expenses
-      .filter(e => e.categoryId === cat.id)             // keep matching expenses
-      .reduce((sum, e) => sum + e.amount, 0),           // sum their amounts
+      .filter(e => e.categoryId === cat.id)
+      .reduce((sum, e) => sum + e.amount, 0),
   }));
 
-  // ───────────────────────────────────────────────────────────────
-  // HANDLER: add a new expense
-  // Validates the form, calls the context function, then resets state.
-  // ───────────────────────────────────────────────────────────────
-  const handleAddExpense = () => {
-    // Guard clause — bail if no category or amount entered.
+  const handleAddExpense = async () => {
     if (!selectedCategory || !amount.trim()) return;
-
-    // Call the shared addExpense from context.
-    // parseFloat converts the string input to a number.
-    // The note is set to undefined if empty (cleaner data).
-    addExpense(trip.id, {
+    await addExpense(trip.id, {
       categoryId: selectedCategory,
       amount: parseFloat(amount) || 0,
       note: note.trim() || undefined,
     });
-
-    // Reset all the modal form state and close it.
     setAmount('');
     setNote('');
     setSelectedCategory(null);
     setModalOpen(false);
   };
 
-  // ───────────────────────────────────────────────────────────────
-  // HANDLER: open the budget edit modal
-  // Pre-fills the input with the current budget so users see it.
-  // ───────────────────────────────────────────────────────────────
   const handleOpenBudgetModal = () => {
     setBudgetInput(budget > 0 ? budget.toString() : '');
     setBudgetModalOpen(true);
   };
 
-  // ───────────────────────────────────────────────────────────────
-  // HANDLER: save the budget
-  // parseFloat converts string -> number. isNaN guards against
-  // bogus input like letters. Negative budgets don't make sense.
-  // ───────────────────────────────────────────────────────────────
-  const handleSaveBudget = () => {
+  const handleSaveBudget = async () => {
     const value = parseFloat(budgetInput);
     if (isNaN(value) || value < 0) return;
-    updateBudget(trip.id, value);
+    await updateBudget(trip.id, value);
     setBudgetModalOpen(false);
   };
 
-  // ───────────────────────────────────────────────────────────────
-  // HANDLER: delete an expense (with confirmation)
-  // Alert.alert is React Native's built-in native alert dialog.
-  // The buttons array defines the choices, with "destructive" giving
-  // the Delete option a red color on iOS.
-  // ───────────────────────────────────────────────────────────────
+  const handleOpenDatesModal = () => {
+    setEditStartDate(trip.startDate ? new Date(trip.startDate) : null);
+    setEditEndDate(trip.endDate ? new Date(trip.endDate) : null);
+    setDatesModalOpen(true);
+  };
+
+  const handleSaveDates = async () => {
+    await updateTrip(trip.id, {
+      startDate: editStartDate ? editStartDate.toISOString() : undefined,
+      endDate: editEndDate ? editEndDate.toISOString() : undefined,
+    });
+    setDatesModalOpen(false);
+  };
+
   const handleDeleteExpense = (expenseId: string, expenseName: string) => {
+  console.log('handleDeleteExpense called for:', expenseId);
+  Alert.alert(
+    'Delete Expense',
+    `Delete this ${expenseName} expense?`,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          console.log('Delete confirmed, calling deleteExpense');
+          deleteExpense(trip.id, expenseId);
+        },
+      },
+    ]
+  );
+};
+
+  const handleAddCategory = async () => {
+    if (!newCategoryName.trim()) return;
+    await addCategory(trip.id, {
+      name: newCategoryName.trim(),
+      icon: newCategoryIcon,
+    });
+    setNewCategoryName('');
+    setNewCategoryIcon('pricetag');
+    setCategoryModalOpen(false);
+  };
+
+  const handleDeleteCategory = (categoryId: string, categoryName: string) => {
     Alert.alert(
-      'Delete Expense',
-      `Delete this ${expenseName} expense?`,
+      'Delete Category',
+      `Delete "${categoryName}"? This will also remove all expenses in this category.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Delete',
           style: 'destructive',
-          onPress: () => deleteExpense(trip.id, expenseId),
+          onPress: () => deleteCategory(trip.id, categoryId),
         },
       ]
     );
   };
 
-  // ───────────────────────────────────────────────────────────────
-  // RENDER — everything below is the UI for this screen.
-  // ───────────────────────────────────────────────────────────────
   return (
     <View style={styles.screen}>
-      {/* Gradient header — purely visual */}
       <LinearGradient
-  colors={['#06b6d4', '#7c3aed']}
-  start={{ x: 0, y: 0 }}
-  end={{ x: 1, y: 1 }}
-  style={styles.header}
->
-  <SafeAreaView edges={['top']} style={styles.safeArea}>
-    <View style={styles.headerRow}>
-      <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-        <Ionicons name="chevron-back" size={28} color="#fff" />
-      </TouchableOpacity>
-      <View style={styles.headerCenter}>
-        <Text style={styles.headerTitle} numberOfLines={1}>{trip.name}</Text>
-        {dateRange && <Text style={styles.headerDates}>{dateRange}</Text>}
-      </View>
-      <View style={{ width: 40 }} />
-    </View>
+        colors={['#06b6d4', '#7c3aed']}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.header}
+      >
+        <SafeAreaView edges={['top']} style={styles.safeArea}>
+          <View style={styles.headerRow}>
+            <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
+              <Ionicons name="chevron-back" size={28} color="#fff" />
+            </TouchableOpacity>
+            <View style={styles.headerCenter}>
+              <Text style={styles.headerTitle} numberOfLines={1}>{trip.name}</Text>
+              <TouchableOpacity onPress={handleOpenDatesModal}>
+                <Text style={styles.headerDates}>
+                  {dateRange ?? 'Tap to set dates'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+            <View style={{ width: 40 }} />
+          </View>
 
-    <TouchableOpacity style={styles.budgetCard} onPress={handleOpenBudgetModal} activeOpacity={0.85}>
-  <View style={styles.budgetTopRow}>
-    <Text style={styles.budgetLabel}>
-      {budget > 0 ? 'Remaining' : 'Tap to set budget'}
-    </Text>
-    <Ionicons name="pencil" size={16} color="#fff" style={{ opacity: 0.7 }} />
-  </View>
-  <Text style={styles.budgetAmount}>${remaining.toFixed(0)}</Text>
-  <View style={styles.progressBg}>
-    <View style={[styles.progressFill, { width: `${percent}%` }]} />
-  </View>
-  <Text style={styles.budgetSub}>
-    ${spent.toFixed(0)} spent of ${budget.toFixed(0)}
-  </Text>
-</TouchableOpacity>
-  </SafeAreaView>
-</LinearGradient>
+          <TouchableOpacity style={styles.budgetCard} onPress={handleOpenBudgetModal} activeOpacity={0.85}>
+            <View style={styles.budgetTopRow}>
+              <Text style={styles.budgetLabel}>
+                {budget > 0 ? 'Remaining' : 'Tap to set budget'}
+              </Text>
+              <Ionicons name="pencil" size={16} color="#fff" style={{ opacity: 0.7 }} />
+            </View>
+            <Text style={styles.budgetAmount}>${remaining.toFixed(0)}</Text>
+            <View style={styles.progressBg}>
+              <View style={[styles.progressFill, { width: `${percent}%` }]} />
+            </View>
+            <Text style={styles.budgetSub}>
+              ${spent.toFixed(0)} spent of ${budget.toFixed(0)}
+            </Text>
+          </TouchableOpacity>
+        </SafeAreaView>
+      </LinearGradient>
 
-      {/* Scrollable content below the header */}
       <ScrollView style={styles.content} contentContainerStyle={{ padding: 20 }}>
         <Text style={styles.sectionTitle}>Categories</Text>
+        <Text style={styles.hint}>Long press a category to delete</Text>
 
-        {/* Render a card for each category showing its total */}
         {totalsByCategory.map((cat) => (
-          <View key={cat.id} style={styles.expenseCard}>
+          <TouchableOpacity
+            key={cat.id}
+            style={styles.expenseCard}
+            onLongPress={() => handleDeleteCategory(cat.id, cat.name)}
+            delayLongPress={500}
+            activeOpacity={0.7}
+          >
             <View style={styles.expenseLeft}>
               <View style={styles.iconBox}>
-                <Ionicons name={cat.icon} size={20} color="#7c3aed" />
+                <Ionicons name={cat.icon as any} size={20} color="#7c3aed" />
               </View>
               <Text style={styles.expenseName}>{cat.name}</Text>
             </View>
             <Text style={styles.expenseAmount}>${cat.total.toFixed(0)}</Text>
-          </View>
+          </TouchableOpacity>
         ))}
 
-        {/* Open the add-expense modal */}
+        <TouchableOpacity style={styles.addCategoryButton} onPress={() => setCategoryModalOpen(true)}>
+          <Ionicons name="add" size={18} color="#7c3aed" />
+          <Text style={styles.addCategoryText}>Add Category</Text>
+        </TouchableOpacity>
+
         <TouchableOpacity style={styles.addButton} onPress={() => setModalOpen(true)}>
           <Ionicons name="add-circle" size={20} color="#fff" />
           <Text style={styles.addButtonText}>Add Expense</Text>
         </TouchableOpacity>
 
         <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Recent Expenses</Text>
-
-        {/* Empty state OR list of expenses */}
         {trip.expenses.length === 0 ? (
           <Text style={styles.emptyText}>No expenses logged yet</Text>
         ) : (
           <>
             <Text style={styles.hint}>Long press an expense to delete</Text>
-
-            {/* Reverse so newest expenses show first.
-                [...trip.expenses] is a copy so we don't mutate the original. */}
             {[...trip.expenses].reverse().map(exp => {
               const cat = categories.find(c => c.id === exp.categoryId);
               return (
@@ -254,11 +252,10 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
                 >
                   <View style={styles.expenseLeft}>
                     <View style={styles.iconBox}>
-                      <Ionicons name={cat?.icon ?? 'cash'} size={20} color="#7c3aed" />
+                      <Ionicons name={(cat?.icon ?? 'cash') as any} size={20} color="#7c3aed" />
                     </View>
                     <View>
-                      <Text style={styles.expenseName}>{cat?.name}</Text>
-                      {/* Conditionally render the note only if it exists */}
+                      <Text style={styles.expenseName}>{cat?.name ?? 'Uncategorized'}</Text>
                       {exp.note && <Text style={styles.expenseNote}>{exp.note}</Text>}
                     </View>
                   </View>
@@ -270,10 +267,7 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
         )}
       </ScrollView>
 
-      {/* ─────────────────────────────────────────────────────────
-          ADD EXPENSE MODAL
-          A native modal that slides up. Visible when modalOpen=true.
-      ───────────────────────────────────────────────────────── */}
+      {/* Add Expense Modal */}
       <Modal visible={modalOpen} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={styles.modalScreen}>
           <View style={styles.modalHeader}>
@@ -284,11 +278,8 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
             <View style={{ width: 60 }} />
           </View>
 
-          <View style={styles.modalForm}>
+          <ScrollView contentContainerStyle={styles.modalForm}>
             <Text style={styles.label}>Category</Text>
-
-            {/* Category chips — selecting one updates selectedCategory state.
-                Active chip gets a different style. */}
             <View style={styles.categoryRow}>
               {categories.map(cat => (
                 <TouchableOpacity
@@ -300,7 +291,7 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
                   onPress={() => setSelectedCategory(cat.id)}
                 >
                   <Ionicons
-                    name={cat.icon}
+                    name={cat.icon as any}
                     size={18}
                     color={selectedCategory === cat.id ? '#fff' : '#7c3aed'}
                   />
@@ -321,7 +312,7 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
               style={styles.input}
               placeholder="50"
               placeholderTextColor="#94a3b8"
-              keyboardType="numeric"  // shows numeric keyboard on phones
+              keyboardType="numeric"
               value={amount}
               onChangeText={setAmount}
             />
@@ -338,21 +329,17 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
             <TouchableOpacity style={styles.createButton} onPress={handleAddExpense}>
               <Text style={styles.createButtonText}>Add Expense</Text>
             </TouchableOpacity>
-          </View>
+          </ScrollView>
         </SafeAreaView>
       </Modal>
 
-      {/* ─────────────────────────────────────────────────────────
-          EDIT BUDGET MODAL
-          Same pattern as the expense modal but simpler — one input.
-      ───────────────────────────────────────────────────────── */}
+      {/* Edit Budget Modal */}
       <Modal visible={budgetModalOpen} animationType="slide" presentationStyle="pageSheet">
         <SafeAreaView style={styles.modalScreen}>
           <View style={styles.modalHeader}>
             <TouchableOpacity onPress={() => setBudgetModalOpen(false)}>
               <Text style={styles.cancel}>Cancel</Text>
             </TouchableOpacity>
-            {/* Title changes depending on if budget exists */}
             <Text style={styles.modalTitle}>{budget > 0 ? 'Edit Budget' : 'Set Budget'}</Text>
             <View style={{ width: 60 }} />
           </View>
@@ -366,7 +353,7 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
               keyboardType="numeric"
               value={budgetInput}
               onChangeText={setBudgetInput}
-              autoFocus  // immediately focuses the input when modal opens
+              autoFocus
             />
 
             <TouchableOpacity style={styles.createButton} onPress={handleSaveBudget}>
@@ -375,14 +362,142 @@ const dateRange = formatDateRange(trip.startDate, trip.endDate);
           </View>
         </SafeAreaView>
       </Modal>
+
+      {/* Edit Dates Modal */}
+      <Modal visible={datesModalOpen} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalScreen}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => setDatesModalOpen(false)}>
+              <Text style={styles.cancel}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>Edit Dates</Text>
+            <TouchableOpacity onPress={handleSaveDates}>
+              <Text style={styles.cancel}>Save</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.modalForm}>
+            <Text style={styles.label}>Start Date</Text>
+            <TouchableOpacity
+              style={styles.dateButton}
+              onPress={() => {
+                setShowEndPicker(false);
+                setShowStartPicker(true);
+              }}
+            >
+              <Ionicons name="calendar-outline" size={20} color="#7c3aed" />
+              <Text style={[styles.dateText, !editStartDate && styles.dateTextEmpty]}>
+                {editStartDate
+                  ? editStartDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                  : 'Select date'}
+              </Text>
+            </TouchableOpacity>
+
+            <Text style={styles.label}>End Date</Text>
+            <TouchableOpacity
+              style={styles.dateButton}
+              onPress={() => {
+                setShowStartPicker(false);
+                setShowEndPicker(true);
+              }}
+            >
+              <Ionicons name="calendar-outline" size={20} color="#7c3aed" />
+              <Text style={[styles.dateText, !editEndDate && styles.dateTextEmpty]}>
+                {editEndDate
+                  ? editEndDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+                  : 'Select date'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {showStartPicker && (
+            <View style={styles.pickerOverlay}>
+              <View style={styles.pickerHeader}>
+                <TouchableOpacity onPress={() => setShowStartPicker(false)}>
+                  <Text style={styles.pickerDone}>Done</Text>
+                </TouchableOpacity>
+              </View>
+              <DateTimePicker
+                value={editStartDate ?? new Date()}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                onChange={(event, selected) => {
+                  if (selected) setEditStartDate(selected);
+                }}
+              />
+            </View>
+          )}
+
+          {showEndPicker && (
+            <View style={styles.pickerOverlay}>
+              <View style={styles.pickerHeader}>
+                <TouchableOpacity onPress={() => setShowEndPicker(false)}>
+                  <Text style={styles.pickerDone}>Done</Text>
+                </TouchableOpacity>
+              </View>
+              <DateTimePicker
+                value={editEndDate ?? editStartDate ?? new Date()}
+                mode="date"
+                display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                minimumDate={editStartDate ?? undefined}
+                onChange={(event, selected) => {
+                  if (selected) setEditEndDate(selected);
+                }}
+              />
+            </View>
+          )}
+        </SafeAreaView>
+      </Modal>
+
+      {/* Add Category Modal */}
+      <Modal visible={categoryModalOpen} animationType="slide" presentationStyle="pageSheet">
+        <SafeAreaView style={styles.modalScreen}>
+          <View style={styles.modalHeader}>
+            <TouchableOpacity onPress={() => setCategoryModalOpen(false)}>
+              <Text style={styles.cancel}>Cancel</Text>
+            </TouchableOpacity>
+            <Text style={styles.modalTitle}>New Category</Text>
+            <View style={{ width: 60 }} />
+          </View>
+
+          <View style={styles.modalForm}>
+            <Text style={styles.label}>Category Name</Text>
+            <TextInput
+              style={styles.input}
+              placeholder="Merch, Drinks, Lodging..."
+              placeholderTextColor="#94a3b8"
+              value={newCategoryName}
+              onChangeText={setNewCategoryName}
+              autoFocus
+            />
+
+            <Text style={styles.label}>Icon</Text>
+            <View style={styles.iconPicker}>
+              {iconOptions.map(icon => (
+                <TouchableOpacity
+                  key={icon}
+                  style={[styles.iconOption, newCategoryIcon === icon && styles.iconOptionActive]}
+                  onPress={() => setNewCategoryIcon(icon)}
+                >
+                  <Ionicons
+                    name={icon as any}
+                    size={22}
+                    color={newCategoryIcon === icon ? '#fff' : '#7c3aed'}
+                  />
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <TouchableOpacity style={styles.createButton} onPress={handleAddCategory}>
+              <Text style={styles.createButtonText}>Create Category</Text>
+            </TouchableOpacity>
+          </View>
+        </SafeAreaView>
+      </Modal>
     </View>
   );
 }
 
-// ─────────────────────────────────────────────────────────────────
-// All the styling lives here. Each style is just a JS object.
-// Used via style={styles.foo} or merged with style={[styles.foo, styles.bar]}.
-// ─────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f8fafc' },
   header: {
@@ -449,7 +564,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#64748b',
-    marginBottom: 12,
+    marginBottom: 8,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
   },
@@ -492,6 +607,24 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   addButtonText: { color: '#fff', fontSize: 15, fontWeight: '600' },
+  addCategoryButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    padding: 12,
+    marginBottom: 12,
+    marginTop: 4,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#e9d5ff',
+    borderStyle: 'dashed',
+  },
+  addCategoryText: {
+    color: '#7c3aed',
+    fontSize: 14,
+    fontWeight: '600',
+  },
   modalScreen: { flex: 1, backgroundColor: '#fff' },
   modalHeader: {
     flexDirection: 'row',
@@ -535,6 +668,26 @@ const styles = StyleSheet.create({
   },
   categoryChipActive: { backgroundColor: '#7c3aed', borderColor: '#7c3aed' },
   categoryChipText: { color: '#7c3aed', fontWeight: '600', fontSize: 13 },
+  iconPicker: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 4,
+  },
+  iconOption: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#e9d5ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#fff',
+  },
+  iconOptionActive: {
+    backgroundColor: '#7c3aed',
+    borderColor: '#7c3aed',
+  },
   createButton: {
     backgroundColor: '#7c3aed',
     padding: 16,
@@ -543,4 +696,44 @@ const styles = StyleSheet.create({
     marginTop: 24,
   },
   createButtonText: { color: '#fff', fontSize: 16, fontWeight: '600' },
+  dateButton: {
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 12,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginBottom: 12,
+  },
+  dateText: { fontSize: 16, color: '#1e293b' },
+  dateTextEmpty: { color: '#94a3b8' },
+  pickerOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: '#fff',
+    borderTopWidth: 1,
+    borderTopColor: '#e2e8f0',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: -2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 8,
+  },
+  pickerHeader: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#f1f5f9',
+  },
+  pickerDone: {
+    color: '#7c3aed',
+    fontSize: 16,
+    fontWeight: '600',
+  },
 });

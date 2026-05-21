@@ -4,9 +4,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTrips } from '../../context/TripContext';
+// import { supabase } from '../../lib/supabase';
+// import { useEffect } from 'react';
 
 export default function Home() {
   const { trips } = useTrips();
+
 
   // Find the active trip = today is between start and end dates
   const now = new Date();
@@ -38,6 +41,7 @@ export default function Home() {
     const diff = Math.ceil((target.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
     return diff;
   };
+
 
   return (
     <View style={styles.screen}>
@@ -112,7 +116,7 @@ export default function Home() {
           </>
         ) : (
           <View style={styles.emptyCard}>
-            <Ionicons name="musical-notes" size={32} color="#7c3aed" />
+            <Ionicons name="airplane" size={32} color="#7c3aed" />
             <Text style={styles.emptyTitle}>No active trip</Text>
             <Text style={styles.emptySubtext}>
               Tap the + button below to plan your next festival
