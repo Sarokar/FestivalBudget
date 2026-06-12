@@ -40,6 +40,7 @@ export default function RootLayout() {
           <Stack screenOptions={{ headerShown: false }}>
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="new-trip" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="join-trip" options={{ presentation: 'modal' }} /> 
             <Stack.Screen name="trip/[id]" />
             <Stack.Screen name="auth" />
           </Stack>

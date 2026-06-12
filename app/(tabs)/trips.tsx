@@ -73,9 +73,9 @@ export default function Trips() {
     );
   };
 
-  const handleSaveRename = () => {
+  const handleSaveRename = async () => {
     if (!editingTripId || !editName.trim()) return;
-    updateTrip(editingTripId, { name: editName.trim() });
+    await updateTrip(editingTripId, { name: editName.trim() });
     setEditModalOpen(false);
     setEditingTripId(null);
     setEditName('');
@@ -86,52 +86,58 @@ export default function Trips() {
       <Text style={styles.title}>My Trips</Text>
       <Text style={styles.hint}>Long press a trip to rename or delete</Text>
 
+      <TouchableOpacity
+        style={styles.joinButton}
+        onPress={() => router.push('/join-trip')}
+      >
+        <Ionicons name="people-outline" size={18} color="#7c3aed" />
+        <Text style={styles.joinButtonText}>Join a Friend's Trip</Text>
+      </TouchableOpacity>
+
       <FlatList
         data={trips}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={{ paddingTop: 12 }}
+        contentContainerStyle={{ paddingTop: 4 }}
         renderItem={({ item }) => {
           const budget = item.totalBudget ?? 0;
           const spent = item.expenses.reduce((sum, e) => sum + e.amount, 0);
           const remaining = budget - spent;
           return (
-          <View style={styles.card}>
-            <TouchableOpacity
-                  style={styles.menuButton}
-                  onPress={() => handleEclipPress(item.id, item.name)}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <Ionicons name="ellipsis-vertical" size={20} color="#94a3b8" />
-                </TouchableOpacity>
+            <View style={styles.card}>
+              <TouchableOpacity
+                style={styles.menuButton}
+                onPress={() => handleEclipPress(item.id, item.name)}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <Ionicons name="ellipsis-vertical" size={20} color="#94a3b8" />
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={styles.cardMain}
-              onPress={() => router.push({ pathname: '/trip/[id]', params: { id: item.id } })}
-              onLongPress={() => handleLongPress(item.id, item.name)}
-              delayLongPress={400}
-            >
-
-              <View style={{ flex: 1 }}>
-                
-                <Text style={styles.cardTitle}>{item.name}</Text>
-                <Text style={styles.cardSubtitle}>
-                  ${spent.toFixed(0)} of ${budget.toFixed(0)} spent
-                </Text>
-              </View>
-              <View style={styles.right}>
-                <Text style={[styles.remaining, { color: remaining < 0 ? '#ef4444' : '#10b981' }]}>
-                  ${remaining.toFixed(0)}
-                </Text>
-                <Ionicons name="chevron-forward" size={18} color="#94a3b8" />
-              </View>
-            </TouchableOpacity>
-          </View>
+              <TouchableOpacity
+                style={styles.cardMain}
+                onPress={() => router.push({ pathname: '/trip/[id]', params: { id: item.id } })}
+                onLongPress={() => handleLongPress(item.id, item.name)}
+                delayLongPress={400}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cardTitle}>{item.name}</Text>
+                  <Text style={styles.cardSubtitle}>
+                    ${spent.toFixed(0)} of ${budget.toFixed(0)} spent
+                  </Text>
+                </View>
+                <View style={styles.right}>
+                  <Text style={[styles.remaining, { color: remaining < 0 ? '#ef4444' : '#10b981' }]}>
+                    ${remaining.toFixed(0)}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={18} color="#94a3b8" />
+                </View>
+              </TouchableOpacity>
+            </View>
           );
         }}
         ListEmptyComponent={
           <View style={styles.empty}>
             <Text style={styles.emptyText}>No trips yet</Text>
-            <Text style={styles.emptySubtext}>Tap + to create your first trip</Text>
+            <Text style={styles.emptySubtext}>Tap + to create your first trip, or join a friend's</Text>
           </View>
         }
       />
@@ -170,35 +176,53 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f8fafc', padding: 20 },
   title: { fontSize: 28, fontWeight: 'bold', color: '#1e293b' },
   hint: { fontSize: 12, color: '#94a3b8', marginTop: 4 },
+  joinButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    padding: 14,
+    marginTop: 16,
+    marginBottom: 4,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#e9d5ff',
+    borderStyle: 'dashed',
+  },
+  joinButtonText: {
+    color: '#7c3aed',
+    fontSize: 14,
+    fontWeight: '600',
+  },
   card: {
-  backgroundColor: '#fff',
-  borderRadius: 12,
-  marginBottom: 10,
-  flexDirection: 'row',          // ellipses + main content side by side
-  alignItems: 'center',
-  shadowColor: '#000',
-  shadowOffset: { width: 0, height: 1 },
-  shadowOpacity: 0.05,
-  shadowRadius: 4,
-  elevation: 1,
-  overflow: 'hidden',            // keeps the touch ripple within rounded corners
-},
-cardMain: {
-  flex: 1,                       // takes remaining space after ellipses
-  flexDirection: 'row',
-  alignItems: 'center',
-  paddingLeft: 4,        // smaller — was 16, brings text close to ellipses
-  paddingRight: 16,
-  paddingVertical: 16,
-},
-menuButton: {
-  paddingLeft: 3,
-  paddingRight: 4,
-  paddingVertical: 16,
-  justifyContent: 'center',
-  alignItems: 'center',
-},
-  cardTitle: { fontSize: 16, fontWeight: '600', color: '#1e293b', paddingRight: 9},
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    marginBottom: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 4,
+    elevation: 1,
+    overflow: 'hidden',
+  },
+  cardMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 4,
+    paddingRight: 16,
+    paddingVertical: 16,
+  },
+  menuButton: {
+    paddingLeft: 3,
+    paddingRight: 4,
+    paddingVertical: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  cardTitle: { fontSize: 16, fontWeight: '600', color: '#1e293b', paddingRight: 9 },
   cardSubtitle: { fontSize: 13, color: '#64748b', marginTop: 4 },
   right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   remaining: { fontSize: 16, fontWeight: '700' },

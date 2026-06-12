@@ -10,6 +10,8 @@ export default function Auth() {
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async () => {
@@ -21,10 +23,16 @@ export default function Auth() {
       Alert.alert('Password too short', 'Password must be at least 6 characters.');
       return;
     }
+    if (mode === 'signup' && (!firstName.trim() || !lastName.trim())) {
+      Alert.alert('Missing info', 'Please enter your first and last name.');
+      return;
+    }
 
     setSubmitting(true);
-    const action = mode === 'signin' ? signIn : signUp;
-    const { error } = await action(email.trim(), password);
+    const { error } =
+      mode === 'signin'
+        ? await signIn(email.trim(), password)
+        : await signUp(email.trim(), password, firstName.trim(), lastName.trim());
     setSubmitting(false);
 
     if (error) {
@@ -62,6 +70,34 @@ export default function Auth() {
           </View>
 
           <View style={styles.card}>
+            {mode === 'signup' && (
+              <>
+                <Text style={styles.label}>First Name</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Jane"
+                  placeholderTextColor="#94a3b8"
+                  autoCapitalize="words"
+                  autoComplete="given-name"
+                  textContentType="givenName"
+                  value={firstName}
+                  onChangeText={setFirstName}
+                />
+
+                <Text style={styles.label}>Last Name</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="Doe"
+                  placeholderTextColor="#94a3b8"
+                  autoCapitalize="words"
+                  autoComplete="family-name"
+                  textContentType="familyName"
+                  value={lastName}
+                  onChangeText={setLastName}
+                />
+              </>
+            )}
+
             <Text style={styles.label}>Email</Text>
             <TextInput
               style={styles.input}

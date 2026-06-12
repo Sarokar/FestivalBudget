@@ -61,7 +61,8 @@ export default function NewTrip() {
         <TouchableOpacity 
           style={styles.dateButton} 
           onPress={() => {
-            setShowEndPicker(false);     // close the other one first
+            setShowEndPicker(false);
+            if (!startDate) setStartDate(new Date());  // ← default to today on open
             setShowStartPicker(true);
           }}
         >
@@ -71,14 +72,16 @@ export default function NewTrip() {
           </Text>
         </TouchableOpacity>
 
-        <Text style={styles.label}>End Date</Text>
+      <Text style={styles.label}>End Date</Text>
       <TouchableOpacity 
           style={styles.dateButton} 
           onPress={() => {
             setShowStartPicker(false);
+            if (!endDate) setEndDate(startDate ?? new Date());  
             setShowEndPicker(true);
-          }}
-      >          <Ionicons name="calendar-outline" size={20} color="#7c3aed" />
+          }}>
+               
+          <Ionicons name="calendar-outline" size={20} color="#7c3aed" />
           <Text style={[styles.dateText, !endDate && styles.dateTextEmpty]}>
             {formatDate(endDate)}
           </Text>
@@ -88,21 +91,7 @@ export default function NewTrip() {
           <Text style={styles.createButtonText}>Create Trip</Text>
         </TouchableOpacity>
       </ScrollView>
-
-      {/* Start date picker */}
-      {/* {showStartPicker && (
-        <DateTimePicker
-          value={startDate ?? new Date()}
-          mode="date"
-          display={Platform.OS === 'ios' ? 'spinner' : 'default'}
-          onChange={(event, selected) => {
-            setShowStartPicker(Platform.OS === 'ios');
-            if (selected) setStartDate(selected);
-          }}
-        />
-      )} */}
-
-      {/* End date picker */}
+      
       {/* Pickers go here, after everything else */}
       {showStartPicker && (
   <View style={styles.pickerOverlay}>

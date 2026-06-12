@@ -1,15 +1,23 @@
-import { useState } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, TextInput, Modal, Alert, Platform, StyleSheet } from 'react-native';
+import { useState, useEffect } from 'react';
+import { View, Text, ScrollView, TouchableOpacity, TextInput, Modal, Alert, Platform, Share, StyleSheet } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
-import { useTrips } from '../../context/TripContext';
+import { useTrips, TripMember } from '../../context/TripContext';
+import { useAuth } from '../../context/AuthContext';
 
 const iconOptions = ['pricetag', 'beer', 'fast-food', 'bed', 'shirt', 'gift', 'pulse', 'cash', 'cart', 'sparkles'];
 
 export default function TripDetail() {
+  const { user } = useAuth(); 
+
+  // In the add-expense modal state section:
+  const [paidBy, setPaidBy] = useState<string>('');
+  const [splits, setSplits] = useState<Record<string, string>>({});  // userId -> amount string
+  const [expandedExpenseId, setExpandedExpenseId] = useState<string | null>(null);
+
   const { id } = useLocalSearchParams();
   const {
     getTrip,
@@ -19,6 +27,7 @@ export default function TripDetail() {
     updateTrip,
     addCategory,
     deleteCategory,
+    getTripMembers,
   } = useTrips();
 
   const trip = getTrip(id as string);
@@ -45,6 +54,52 @@ export default function TripDetail() {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryIcon, setNewCategoryIcon] = useState('pricetag');
 
+  // Members state
+  const [members, setMembers] = useState<TripMember[]>([]);
+
+  // When opening the modal, default payer to current user and reset splits
+const openExpenseModal = () => {
+  setPaidBy(user?.id ?? '');
+  setSplits({});
+  setSelectedCategory(null);
+  setAmount('');
+  setNote('');
+  setModalOpen(true);
+};
+
+// Split the entered amount equally among all members
+const handleSplitEqually = () => {
+  const total = parseFloat(amount);
+  if (isNaN(total) || total <= 0 || members.length === 0) return;
+
+  const share = total / members.length;
+  const newSplits: Record<string, string> = {};
+  members.forEach((m, i) => {
+    // give any rounding remainder to the first person
+    if (i === 0) {
+      const others = share * (members.length - 1);
+      newSplits[m.userId] = (total - Math.round(others * 100) / 100).toFixed(2);
+    } else {
+      newSplits[m.userId] = share.toFixed(2);
+    }
+  });
+  setSplits(newSplits);
+};
+
+// Sum of all assigned splits
+const assignedTotal = Object.values(splits).reduce((sum, v) => sum + (parseFloat(v) || 0), 0);
+const expenseTotal = parseFloat(amount) || 0;
+const isBalanced = Math.abs(assignedTotal - expenseTotal) < 0.01 && expenseTotal > 0;
+
+const memberName = (m: TripMember) =>
+  m.firstName && m.lastName ? `${m.firstName} ${m.lastName}` : m.email;
+
+  useEffect(() => {
+    if (trip) {
+      getTripMembers(trip.id).then(setMembers);
+    }
+  }, [trip?.id]);
+
   if (!trip) {
     return (
       <SafeAreaView style={styles.screen}>
@@ -54,9 +109,11 @@ export default function TripDetail() {
   }
 
   const categories = trip.categories ?? [];
+  const realExpenses = trip.expenses.filter(e => !e.isSettlement);
+const settlements = trip.expenses.filter(e => e.isSettlement);
 
-  const budget = trip.totalBudget ?? 0;
-  const spent = trip.expenses.reduce((sum, e) => sum + e.amount, 0);
+const budget = trip.totalBudget ?? 0;
+const spent = realExpenses.reduce((sum, e) => sum + e.amount, 0);
   const remaining = budget - spent;
   const percent = budget > 0 ? Math.min((spent / budget) * 100, 100) : 0;
 
@@ -70,24 +127,97 @@ export default function TripDetail() {
   const dateRange = formatDateRange(trip.startDate, trip.endDate);
 
   const totalsByCategory = categories.map(cat => ({
-    ...cat,
-    total: trip.expenses
-      .filter(e => e.categoryId === cat.id)
-      .reduce((sum, e) => sum + e.amount, 0),
-  }));
+  ...cat,
+  total: realExpenses
+    .filter(e => e.categoryId === cat.id)
+    .reduce((sum, e) => sum + e.amount, 0),
+}));
+
+  // Compute who owes whom for this trip
+  const computeDebts = () => {
+  // 1. Net balance per user: (what they paid) - (what they owe via splits)
+  const net: Record<string, number> = {};
+
+  trip.expenses.forEach(exp => {
+    // they paid the full amount → credit
+    net[exp.paidByUserId] = (net[exp.paidByUserId] ?? 0) + exp.amount;
+    // each person's split → debit
+    exp.splits.forEach(s => {
+      net[s.userId] = (net[s.userId] ?? 0) - s.amount;
+    });
+  });
+
+  // 2. Separate into creditors (owed money, net > 0) and debtors (owe money, net < 0)
+  const creditors: { userId: string; amount: number }[] = [];
+  const debtors: { userId: string; amount: number }[] = [];
+
+  Object.entries(net).forEach(([userId, amount]) => {
+    if (amount > 0.01) creditors.push({ userId, amount });
+    else if (amount < -0.01) debtors.push({ userId, amount: -amount }); // store as positive
+  });
+
+  // 3. Greedily match largest debtor to largest creditor
+  creditors.sort((a, b) => b.amount - a.amount);
+  debtors.sort((a, b) => b.amount - a.amount);
+
+  const debts: { from: string; to: string; amount: number }[] = [];
+  let i = 0, j = 0;
+
+  while (i < debtors.length && j < creditors.length) {
+    const debtor = debtors[i];
+    const creditor = creditors[j];
+    const settled = Math.min(debtor.amount, creditor.amount);
+
+    debts.push({ from: debtor.userId, to: creditor.userId, amount: settled });
+
+    debtor.amount -= settled;
+    creditor.amount -= settled;
+
+    if (debtor.amount < 0.01) i++;
+    if (creditor.amount < 0.01) j++;
+  }
+
+  return debts;
+};
+
+const debts = computeDebts();
+
+// Helper to turn a userId into a display name
+const nameForUser = (userId: string) => {
+  const m = members.find(mem => mem.userId === userId);
+  if (!m) return 'Someone';
+  if (m.userId === user?.id) return 'You';
+  return m.firstName ?? m.email;
+};
 
   const handleAddExpense = async () => {
-    if (!selectedCategory || !amount.trim()) return;
-    await addExpense(trip.id, {
-      categoryId: selectedCategory,
-      amount: parseFloat(amount) || 0,
-      note: note.trim() || undefined,
-    });
-    setAmount('');
-    setNote('');
-    setSelectedCategory(null);
-    setModalOpen(false);
-  };
+  if (!selectedCategory || !amount.trim()) {
+    Alert.alert('Missing info', 'Please select a category and enter an amount.');
+    return;
+  }
+  if (!paidBy) {
+    Alert.alert('Missing info', 'Please select who paid.');
+    return;
+  }
+  if (!isBalanced) {
+    Alert.alert('Splits don\'t add up', `Assigned $${assignedTotal.toFixed(2)} of $${expenseTotal.toFixed(2)}. They must match.`);
+    return;
+  }
+
+  const splitsArray = Object.entries(splits)
+    .map(([userId, amt]) => ({ userId, amount: parseFloat(amt) || 0 }))
+    .filter(s => s.amount > 0);
+
+  await addExpense(trip.id, {
+    categoryId: selectedCategory,
+    amount: expenseTotal,
+    note: note.trim() || undefined,
+    paidByUserId: paidBy,
+    splits: splitsArray,
+  });
+
+  setModalOpen(false);
+};
 
   const handleOpenBudgetModal = () => {
     setBudgetInput(budget > 0 ? budget.toString() : '');
@@ -116,19 +246,55 @@ export default function TripDetail() {
   };
 
   const handleDeleteExpense = (expenseId: string, expenseName: string) => {
-  console.log('handleDeleteExpense called for:', expenseId);
+    Alert.alert(
+      'Delete Expense',
+      `Delete this ${expenseName} expense?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => deleteExpense(trip.id, expenseId),
+        },
+      ]
+    );
+  };
+
+  const handleSettleDebt = (fromUserId: string, toUserId: string, amount: number) => {
+  const fromName = nameForUser(fromUserId);
+  const toName = nameForUser(toUserId);
   Alert.alert(
-    'Delete Expense',
-    `Delete this ${expenseName} expense?`,
+    'Settle Up',
+    `Mark ${fromName} paying ${toName} $${amount.toFixed(2)}?`,
     [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: () => {
-          console.log('Delete confirmed, calling deleteExpense');
-          deleteExpense(trip.id, expenseId);
+        text: 'Settle',
+        onPress: async () => {
+          await addExpense(trip.id, {
+            categoryId: null,
+            amount,
+            note: `Settlement: ${fromName} → ${toName}`,
+            paidByUserId: fromUserId,
+            splits: [{ userId: toUserId, amount }],
+            isSettlement: true,
+          });
         },
+      },
+    ]
+  );
+};
+
+const handleUnsettle = (settlementId: string) => {
+  Alert.alert(
+    'Undo Settlement',
+    'Move this back to active balances?',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Undo',
+        style: 'destructive',
+        onPress: () => deleteExpense(trip.id, settlementId),
       },
     ]
   );
@@ -158,6 +324,16 @@ export default function TripDetail() {
         },
       ]
     );
+  };
+
+  const handleShareInvite = async () => {
+    try {
+      await Share.share({
+        message: `Join my Festival Budget trip "${trip.name}"!\n\nUse invite code: ${trip.inviteCode}`,
+      });
+    } catch (e) {
+      // user cancelled, no-op
+    }
   };
 
   return (
@@ -203,7 +379,96 @@ export default function TripDetail() {
       </LinearGradient>
 
       <ScrollView style={styles.content} contentContainerStyle={{ padding: 20 }}>
-        <Text style={styles.sectionTitle}>Categories</Text>
+        {/* === INVITE & MEMBERS SECTION === */}
+        <Text style={styles.sectionTitle}>Trip Members</Text>
+
+        <TouchableOpacity style={styles.inviteCard} onPress={handleShareInvite} activeOpacity={0.85}>
+          <View style={styles.inviteLeft}>
+            <Ionicons name="share-social" size={20} color="#7c3aed" />
+            <View>
+              <Text style={styles.inviteLabel}>Invite friends</Text>
+              <Text style={styles.inviteCode}>{trip.inviteCode}</Text>
+            </View>
+          </View>
+          <Ionicons name="chevron-forward" size={18} color="#94a3b8" />
+        </TouchableOpacity>
+
+        {members.map(m => (
+          <View key={m.userId} style={styles.memberCard}>
+            <View style={styles.memberLeft}>
+              <View style={styles.memberAvatar}>
+                <Ionicons name="person" size={18} color="#7c3aed" />
+              </View>
+              <Text style={styles.memberEmail} numberOfLines={1}>
+                {m.firstName && m.lastName 
+                  ? `${m.firstName} ${m.lastName}` 
+                  : m.email}
+              </Text>
+            </View>
+            <Text style={[styles.memberRole, m.role === 'owner' && { color: '#7c3aed' }]}>
+              {m.role === 'owner' ? 'Owner' : 'Member'}
+            </Text>
+          </View>
+        ))}
+
+       {/* === BALANCES SECTION === */}
+{(debts.length > 0 || settlements.length > 0) && (
+  <>
+    {debts.length > 0 && (
+      <>
+        <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Active Balances</Text>
+        <Text style={styles.hint}>Tap to settle up</Text>
+        {debts.map((d, idx) => (
+          <TouchableOpacity
+            key={idx}
+            style={styles.debtCard}
+            onPress={() => handleSettleDebt(d.from, d.to, d.amount)}
+            activeOpacity={0.7}
+          >
+            <View style={styles.debtLeft}>
+              <Text style={styles.debtFrom}>{nameForUser(d.from)}</Text>
+              <Ionicons name="arrow-forward" size={16} color="#94a3b8" style={{ marginHorizontal: 8 }} />
+              <Text style={styles.debtTo}>{nameForUser(d.to)}</Text>
+            </View>
+            <Text style={styles.debtAmount}>${d.amount.toFixed(2)}</Text>
+          </TouchableOpacity>
+        ))}
+      </>
+    )}
+
+    {settlements.length > 0 && (
+      <>
+        <Text style={[styles.sectionTitle, { marginTop: 16 }]}>Settled</Text>
+        <Text style={styles.hint}>Tap to undo</Text>
+        {[...settlements].reverse().map(s => {
+          const recipient = s.splits[0]?.userId;
+          if (!recipient) return null;
+          return (
+            <TouchableOpacity
+              key={s.id}
+              style={styles.settledCard}
+              onPress={() => handleUnsettle(s.id)}
+              activeOpacity={0.7}
+            >
+              <View style={styles.debtLeft}>
+                <Text style={styles.settledName}>{nameForUser(s.paidByUserId)}</Text>
+                <Ionicons name="arrow-forward" size={16} color="#cbd5e1" style={{ marginHorizontal: 8 }} />
+                <Text style={styles.settledName}>{nameForUser(recipient)}</Text>
+              </View>
+              <View style={styles.settledRight}>
+                <Text style={styles.settledAmount}>${Number(s.amount).toFixed(2)}</Text>
+                <Ionicons name="checkmark-circle" size={18} color="#10b981" />
+              </View>
+            </TouchableOpacity>
+          );
+        })}
+      </>
+    )}
+  </>
+)}
+
+        {/* === CATEGORIES SECTION === */}
+        <Text style={[styles.sectionTitle, { marginTop: 24 }]}>Categories</Text>
         <Text style={styles.hint}>Long press a category to delete</Text>
 
         {totalsByCategory.map((cat) => (
@@ -211,6 +476,7 @@ export default function TripDetail() {
             key={cat.id}
             style={styles.expenseCard}
             onLongPress={() => handleDeleteCategory(cat.id, cat.name)}
+            onPress={openExpenseModal}
             delayLongPress={500}
             activeOpacity={0.7}
           >
@@ -229,7 +495,7 @@ export default function TripDetail() {
           <Text style={styles.addCategoryText}>Add Category</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.addButton} onPress={() => setModalOpen(true)}>
+        <TouchableOpacity style={styles.addButton} onPress={openExpenseModal}>
           <Ionicons name="add-circle" size={20} color="#fff" />
           <Text style={styles.addButtonText}>Add Expense</Text>
         </TouchableOpacity>
@@ -240,29 +506,52 @@ export default function TripDetail() {
         ) : (
           <>
             <Text style={styles.hint}>Long press an expense to delete</Text>
-            {[...trip.expenses].reverse().map(exp => {
-              const cat = categories.find(c => c.id === exp.categoryId);
-              return (
-                <TouchableOpacity
-                  key={exp.id}
-                  style={styles.expenseCard}
-                  onLongPress={() => handleDeleteExpense(exp.id, cat?.name ?? 'this')}
-                  delayLongPress={400}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.expenseLeft}>
-                    <View style={styles.iconBox}>
-                      <Ionicons name={(cat?.icon ?? 'cash') as any} size={20} color="#7c3aed" />
-                    </View>
-                    <View>
-                      <Text style={styles.expenseName}>{cat?.name ?? 'Uncategorized'}</Text>
-                      {exp.note && <Text style={styles.expenseNote}>{exp.note}</Text>}
-                    </View>
-                  </View>
-                  <Text style={styles.expenseAmount}>${exp.amount.toFixed(0)}</Text>
-                </TouchableOpacity>
-              );
-            })}
+            {[...realExpenses].reverse().map(exp => {
+  const cat = categories.find(c => c.id === exp.categoryId);
+  const isExpanded = expandedExpenseId === exp.id;
+  return (
+    <View key={exp.id}>
+      <TouchableOpacity
+        style={styles.expenseCard}
+        onPress={() => setExpandedExpenseId(isExpanded ? null : exp.id)}
+        onLongPress={() => handleDeleteExpense(exp.id, cat?.name ?? 'this')}
+        delayLongPress={400}
+        activeOpacity={0.7}
+      >
+        <View style={styles.expenseLeft}>
+          <View style={styles.iconBox}>
+            <Ionicons name={(cat?.icon ?? 'cash') as any} size={20} color="#7c3aed" />
+          </View>
+          <View>
+            <Text style={styles.expenseName}>{cat?.name ?? 'Uncategorized'}</Text>
+            {exp.note && <Text style={styles.expenseNote}>{exp.note}</Text>}
+            <Text style={styles.expensePaidBy}>Paid by {nameForUser(exp.paidByUserId)}</Text>
+          </View>
+        </View>
+        <View style={styles.expenseRight}>
+          <Text style={styles.expenseAmount}>${exp.amount.toFixed(0)}</Text>
+          <Ionicons
+            name={isExpanded ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color="#94a3b8"
+          />
+        </View>
+      </TouchableOpacity>
+
+      {isExpanded && (
+        <View style={styles.splitDetail}>
+          <Text style={styles.splitDetailTitle}>Split breakdown</Text>
+          {exp.splits.map(s => (
+            <View key={s.userId} style={styles.splitDetailRow}>
+              <Text style={styles.splitDetailName}>{nameForUser(s.userId)}</Text>
+              <Text style={styles.splitDetailAmount}>${s.amount.toFixed(2)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+})}
           </>
         )}
       </ScrollView>
@@ -316,6 +605,53 @@ export default function TripDetail() {
               value={amount}
               onChangeText={setAmount}
             />
+
+            {/* Who paid */}
+            <Text style={styles.label}>Paid by</Text>
+            <View style={styles.categoryRow}>
+              {members.map(m => (
+                <TouchableOpacity
+                  key={m.userId}
+                  style={[styles.categoryChip, paidBy === m.userId && styles.categoryChipActive]}
+                  onPress={() => setPaidBy(m.userId)}
+                >
+                  <Text style={[styles.categoryChipText, paidBy === m.userId && { color: '#fff' }]}>
+                    {memberName(m)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {/* Split assignment */}
+            <View style={styles.splitHeader}>
+              <Text style={styles.label}>Split</Text>
+              <TouchableOpacity onPress={handleSplitEqually}>
+                <Text style={styles.splitEquallyText}>Split equally</Text>
+              </TouchableOpacity>
+            </View>
+
+            {members.map(m => (
+              <View key={m.userId} style={styles.splitRow}>
+                <Text style={styles.splitName} numberOfLines={1}>{memberName(m)}</Text>
+                <View style={styles.splitInputWrap}>
+                  <Text style={styles.splitDollar}>$</Text>
+                  <TextInput
+                    style={styles.splitInput}
+                    placeholder="0"
+                    placeholderTextColor="#94a3b8"
+                    keyboardType="numeric"
+                    value={splits[m.userId] ?? ''}
+                    onChangeText={(val) => setSplits(prev => ({ ...prev, [m.userId]: val }))}
+                  />
+                </View>
+              </View>
+            ))}
+
+            <View style={styles.splitTotalRow}>
+              <Text style={[styles.splitTotalText, isBalanced ? styles.balanced : styles.unbalanced]}>
+                ${assignedTotal.toFixed(2)} of ${expenseTotal.toFixed(2)} assigned {isBalanced ? '✓' : ''}
+              </Text>
+            </View>
 
             <Text style={styles.label}>Note (optional)</Text>
             <TextInput
@@ -569,6 +905,52 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   hint: { fontSize: 11, color: '#94a3b8', marginBottom: 8 },
+  inviteCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    borderWidth: 1.5,
+    borderColor: '#e9d5ff',
+    borderStyle: 'dashed',
+  },
+  inviteLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  inviteLabel: { fontSize: 12, color: '#64748b' },
+  inviteCode: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#7c3aed',
+    letterSpacing: 3,
+    marginTop: 2,
+  },
+  memberCard: {
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.04,
+    shadowRadius: 4,
+    elevation: 1,
+  },
+  memberLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  memberAvatar: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#f3e8ff',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  memberEmail: { fontSize: 14, color: '#1e293b', flex: 1 },
+  memberRole: { fontSize: 12, color: '#94a3b8', fontWeight: '600' },
   expenseCard: {
     backgroundColor: '#fff',
     borderRadius: 12,
@@ -736,4 +1118,124 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
   },
+  splitHeader: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  marginTop: 12,
+  },
+  splitEquallyText: {
+    color: '#7c3aed',
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  splitRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+  },
+  splitName: { fontSize: 15, color: '#1e293b', flex: 1 },
+  splitInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#f8fafc',
+    borderWidth: 1,
+    borderColor: '#e2e8f0',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    width: 100,
+  },
+  splitDollar: { fontSize: 15, color: '#94a3b8' },
+  splitInput: {
+    flex: 1,
+    padding: 10,
+    fontSize: 15,
+    color: '#1e293b',
+    textAlign: 'right',
+  },
+  splitTotalRow: { marginTop: 8, alignItems: 'flex-end' },
+  splitTotalText: { fontSize: 13, fontWeight: '600' },
+  balanced: { color: '#10b981' },
+  unbalanced: { color: '#ef4444' },
+  debtCard: {
+  backgroundColor: '#fff',
+  borderRadius: 12,
+  padding: 14,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  marginBottom: 8,
+  shadowColor: '#000',
+  shadowOffset: { width: 0, height: 1 },
+  shadowOpacity: 0.05,
+  shadowRadius: 4,
+  elevation: 1,
+  },
+  debtLeft: { flexDirection: 'row', alignItems: 'center', flex: 1 },
+  debtFrom: { fontSize: 15, color: '#ef4444', fontWeight: '600' },
+  debtTo: { fontSize: 15, color: '#10b981', fontWeight: '600' },
+  debtAmount: { fontSize: 16, color: '#1e293b', fontWeight: '700' },
+  expenseRight: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 8,
+},
+expensePaidBy: {
+  fontSize: 11,
+  color: '#7c3aed',
+  marginTop: 2,
+},
+splitDetail: {
+  backgroundColor: '#faf5ff',
+  borderRadius: 12,
+  padding: 14,
+  marginTop: -4,
+  marginBottom: 8,
+  borderWidth: 1,
+  borderColor: '#f3e8ff',
+},
+splitDetailTitle: {
+  fontSize: 11,
+  fontWeight: '700',
+  color: '#7c3aed',
+  textTransform: 'uppercase',
+  letterSpacing: 0.5,
+  marginBottom: 8,
+},
+splitDetailRow: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  paddingVertical: 4,
+},
+splitDetailName: { fontSize: 14, color: '#1e293b' },
+splitDetailAmount: { fontSize: 14, color: '#475569', fontWeight: '600' },
+settledCard: {
+  backgroundColor: '#f8fafc',
+  borderRadius: 12,
+  padding: 14,
+  flexDirection: 'row',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  marginBottom: 8,
+  borderWidth: 1,
+  borderColor: '#e2e8f0',
+},
+settledName: {
+  fontSize: 15,
+  color: '#94a3b8',
+  fontWeight: '500',
+  textDecorationLine: 'line-through',
+},
+settledRight: {
+  flexDirection: 'row',
+  alignItems: 'center',
+  gap: 8,
+},
+settledAmount: {
+  fontSize: 15,
+  color: '#94a3b8',
+  fontWeight: '600',
+  textDecorationLine: 'line-through',
+},
 });

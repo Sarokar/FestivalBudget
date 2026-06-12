@@ -4,11 +4,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useTrips } from '../../context/TripContext';
+import { useAuth } from '../../context/AuthContext';
 // import { supabase } from '../../lib/supabase';
 // import { useEffect } from 'react';
 
 export default function Home() {
   const { trips } = useTrips();
+  const { user } = useAuth();
+
+  const firstName = user?.user_metadata?.first_name;
+  const lastName = user?.user_metadata?.last_name;
+  const displayName = firstName ? `${firstName}` : user?.email;
+
 
 
   // Find the active trip = today is between start and end dates
@@ -53,7 +60,7 @@ export default function Home() {
       >
         <SafeAreaView edges={['top']}>
           {/* <Text style={styles.headerTitle}>Festival Budget</Text> */}
-          <Text style={styles.headerTitle}>Welcome back Derek👋</Text>
+          <Text style={styles.headerTitle}>Welcome back {displayName}👋</Text>
         </SafeAreaView>
       </LinearGradient>
 
